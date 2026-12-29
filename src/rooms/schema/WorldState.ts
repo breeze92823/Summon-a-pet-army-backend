@@ -1,36 +1,33 @@
 import { schema, t, type SchemaType } from "@colyseus/schema";
 
-// The live roster: who is in the room. Durable progress lives in Mongo (src/db.ts).
-// To sync something new about a player, add a field here and accept it in a WorldRoom message.
+// What everyone in the room sees of a player. Only the server writes it, from its own rules
+// (shared/world.js); private things (Coins, storage, tutorial) go to their owner as messages.
 export const PlayerState = schema(
   {
-    username: t.string().default(""), // client-reported Bloxity displayName/username, not validated
-    signedIn: t.boolean().default(false), // has a Bloxity id: only signed-in players are saved
-    pfp: t.string().default(""), // Bloxity profile picture URL ("" = none), for the others' racer heads
-    racing: t.boolean().default(false), // in a race right now (`race` message)
-    distance: t.float64().default(0), // this race's distance so far, studs
-    // Presence (presence.ts, `pose` / `loadout` / `setAvatar`): what the others draw in the world.
-    x: t.float64().default(0), // feet position in track coordinates (z minus the race scroll)
-    y: t.float64().default(0),
-    z: t.float64().default(0),
-    yaw: t.float32().default(0), // heading, rad (PI = facing the gate)
-    speed: t.float32().default(0), // m/s, for flames and dead reckoning
-    boat: t.string().default(""), // equipped catalog ids (client config.js), "" = none / default
-    engine: t.string().default(""),
-    trail: t.string().default(""),
-    partner: t.string().default(""),
-    pets: t.string().default(""), // equipped pets "kind:tier,kind:tier"
-    world: t.string().default(""), // the world the player is in (client WORLDS id), "" = the start world
-    avatar: t.string().default(""), // Bloxity look JSON { equipped, proportions, skin }, "" = default
+    name: t.string().default(""),
+    uid: t.string().default(""), // Bloxity account id, for chat bubbles; "" = our own guest
+    zone: t.string().default(""),
+    x: t.float32().default(0),
+    y: t.float32().default(0),
+    z: t.float32().default(0),
+    yaw: t.float32().default(0),
+    speed: t.float32().default(0),
+    down: t.boolean().default(false),
+    online: t.boolean().default(true), // false while a dropped connection may still come back
+    punches: t.uint32().default(0), // counters: every step is one swing or one beat
+    beats: t.uint32().default(0),
+    pets: t.string().default(""), // following: "id:species:size,..."
+    plot: t.int8().default(-1),
+    plotLv: t.uint8().default(0),
+    drumLv: t.uint8().default(0),
+    pen: t.string().default(""), // living in the pen: "id:species:size,..."
+    look: t.string().default(""), // Bloxity look JSON, "" = default
+    emote: t.string().default(""), // emote id, with the time it began
+    emoteAt: t.float64().default(0),
   },
   "PlayerState",
 );
 export type PlayerState = SchemaType<typeof PlayerState>;
 
-export const WorldState = schema(
-  {
-    players: t.map(PlayerState), // keyed by sessionId
-  },
-  "WorldState",
-);
+export const WorldState = schema({ players: t.map(PlayerState) }, "WorldState");
 export type WorldState = SchemaType<typeof WorldState>;
