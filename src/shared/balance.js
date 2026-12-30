@@ -379,10 +379,10 @@ for (const z of ZONES) BOSSES[z.id].power = z.power = Number((DRUMS[CAPS.drum(z.
 // the next drum is always worth having and no amount of clicking replaces it.
 export const DRUM = {
   holdEvery: 0.3, // s of drumming that a drum's `power` stands for
-  cooldown: 2, // s between two beats; faster clicks do nothing
-  slack: 0.4, // s a beat may reach the server early (uneven connections); it then pays that much less
+  cooldown: 1, // s between two beats; faster clicks do nothing
+  slack: 0.25, // s a beat may reach the server early (uneven connections); it then pays that much less
   holdLate: 0.3, // s after the drum is ready that holding the button beats it
-  fullAfter: 2.4, // s: a beat pays for the time since the last one, up to this
+  fullAfter: 1.4, // s: a beat pays for the time since the last one, up to this
   beatWindow: 0.22, // s after the drum is ready that count as a perfect beat
   beatBonus: 0.08, // +8 %
   // Spirit: a warm drum gives everything. It cools while you play and warms up again by fighting.
