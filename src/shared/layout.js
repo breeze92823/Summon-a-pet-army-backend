@@ -75,32 +75,43 @@ export const BUILDINGS = {
   event: { ...spot(307, 80), r: 5.5, soon: 'Event Portal', color: '#9fdcff' },
 }
 
-// --- Wild zones: a valley running north (-Z) from the arrival point to the boss gate ------
+// --- Wild zones: a valley running north (-Z) from the arrival point to the boss's arena and door --
 // spawns: [x, z, band] homes of wild creatures. Band 0 = near, 1 = middle, 2 = far.
-export const WILD = {
-  meadow: {
+// places: landmarks to discover (quests, treasure). Scenery is built around these spots.
+const NEAR = [[-3.5, 31, 0], [15, 26, 0], [-15, 16, 0], [6, 9, 0], [-27, 32, 0]]
+const MIDDLE = [[22, 4, 1], [-10, -8, 1], [9, -17, 1], [-28, -2, 1], [30, -22, 1]]
+const FAR = [[-22, -30, 2], [3, -37, 2], [22, -46, 2], [-32, -52, 2]]
+const MORE = [[-18, -50, 2], [36, -38, 2], [-36, -20, 1], [14, -6, 1]]
+function valley({ flip = 1, more = 0, places, treasure }) {
+  const spawns = [...NEAR, ...MIDDLE, ...FAR, ...MORE.slice(0, more)].map(([x, z, band]) => [x * flip, z, band])
+  return {
     spawn: { x: 0, z: 46, yaw: Math.PI },
     bounds: { x: 50, z0: -112, z1: 62 },
-    home: { x: 19, z: 52 },
+    home: { x: 19 * flip, z: 52 },
     boss: { x: 0, z: -80, r: 21 },
-    spawns: [
-      [-3.5, 31, 0], [15, 26, 0], [-15, 16, 0], [6, 9, 0], [-27, 32, 0],
-      [22, 4, 1], [-10, -8, 1], [9, -17, 1], [-28, -2, 1], [30, -22, 1],
-      [-22, -30, 2], [3, -37, 2], [22, -46, 2], [-32, -52, 2],
-    ],
-  },
-  canyon: {
-    spawn: { x: 0, z: 46, yaw: Math.PI },
-    bounds: { x: 50, z0: -112, z1: 62 },
-    home: { x: -19, z: 52 },
-    boss: { x: 0, z: -80, r: 22 },
-    spawns: [
-      [-6, 28, 0], [14, 22, 0], [-20, 12, 0], [7, 5, 0], [28, 30, 0],
-      [20, -8, 1], [-12, -12, 1], [2, -24, 1], [-30, -6, 1], [31, -28, 1],
-      [-22, -36, 2], [8, -42, 2], [25, -50, 2], [-34, -54, 2],
-    ],
-  },
+    retry: { x: 0, z: -46, yaw: Math.PI }, // back on their feet after a knockout by the boss
+    door: { x: 0, z: -101, r: 5 }, // walk in to reach the next world
+    fromDoor: { x: 0, z: -94, yaw: 0 }, // where a player coming back stands
+    back: { x: -9 * flip, z: 59, r: 2.4 }, // the way back to the previous world
+    spawns, places,
+    treasure: treasure ?? [[-8, 24], [12, 14], [-20, 4], [16, -12], [-14, -22], [26, -34], [-26, -42], [10, -50], [-38, 12], [36, 10]].map(([x, z]) => [x * flip, z]),
+  }
 }
+const at = (name, x, z, r = 6) => ({ name, x, z, r })
+/** @type {Record<string, any>} */
+export const WILD = {
+  meadow: valley({ places: [at('the Lily Pond', 29, 7, 7), at('the Giant Oak', -23, -52, 9)] }),
+  canyon: valley({ flip: -1, places: [at('the Stone Arch', 30, 17, 8), at('the Dragon Bones', -20, -20, 7)] }),
+  peaks: valley({ places: [at('the Frozen Lake', -36, 6, 9), at('the Ice Cave', 38, -48, 8)] }),
+  hollow: valley({ flip: -1, more: 1, places: [at('the Fairy Ring', 36, 14, 7), at('the Crystal Spring', -37, -14, 8), at('the Old Stump House', 38, -48, 8)] }),
+  ocean: valley({ more: 1, places: [at('the Sunken Ship', -36, 10, 9), at('the Giant Clam', 39, -8, 7), at('the Kelp Temple', -40, -44, 9)] }),
+  volcano: valley({ flip: -1, more: 2, places: [at('the Lava Falls', 40, 8, 8), at('the Obsidian Spires', -38, -6, 8), at('the Forge Ruins', 38, -50, 8)] }),
+  jungle: valley({ more: 2, places: [at('the Sunken Idol', -38, 12, 8), at('the Fossil Pit', 40, -6, 8), at('the Lost Pyramid', 38, -54, 9)] }),
+  isles: valley({ flip: -1, more: 3, places: [at('the Rainbow Falls', 38, 12, 8), at('the Windmill Isle', -38, -4, 8), at('the Balloon Dock', 40, -50, 8)] }),
+  sanctum: valley({ more: 3, places: [at('the Moon Pool', -37, 12, 8), at('the Lantern Walk', 39, -4, 8), at('the Star Dial', -40, -50, 8)] }),
+  godfall: valley({ flip: -1, more: 4, places: [at('the Broken Crown', 38, 12, 8), at("the Titan's Hand", -39, -4, 9), at('the Last Choir', 40, -52, 8)] }),
+}
+export const BOSS_CARD = 90 // the "spawn place" of a beaten boss waiting to be summoned
 
 export function boundsOk(zone, x, z) {
   if (zone === 'hub') return Math.hypot(x, z) <= HUB.radius + 3

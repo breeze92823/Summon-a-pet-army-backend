@@ -1,9 +1,9 @@
 import assert from "node:assert";
 
-import { ARMY, BOSSES, COMBAT, DRUM, DRUMS, OFFLINE, PLAYER, SPECIES, TUTORIAL } from "../../src/shared/balance.js";
-import { PLOT, WILD, padOf, plotToWorld } from "../../src/shared/layout.js";
+import { ARMY, BOSSES, BOSS_RULES, BOUNTY, COMBAT, DAILY, DRUM, DRUMS, GIFTS, OFFLINE, PLAYER, PLOTS, QUESTS, RESTED, SPECIES, TUTORIAL, ZONES, bossSpecies, speciesOf } from "../../src/shared/balance.js";
+import { BOSS_CARD, PLOT, WILD, padOf, plotToWorld } from "../../src/shared/layout.js";
 import * as R from "../../src/shared/rules.js";
-import { GameWorld } from "../../src/shared/world.js";
+import { GameWorld, SHAPES, inShape } from "../../src/shared/world.js";
 
 // A world with its own clock. step(s) runs the rules for that long.
 function setup(change: (p: any) => void = () => null): any {
@@ -27,7 +27,7 @@ function setup(change: (p: any) => void = () => null): any {
 }
 const done = (p: any) => {
   p.tut = TUTORIAL.done;
-  p.pets = [{ id: 1, s: "budling", z: 2 }, { id: 2, s: "budling", z: 0 }];
+  p.pets = [{ id: 1, s: "budling", z: 2, x: 0 }, { id: 2, s: "budling", z: 0, x: 0 }];
   p.active = [1, 2];
   p.nextPet = 3;
 };
@@ -64,7 +64,7 @@ describe("rules: tutorial", () => {
     t.world.handle("a", "travel", { to: "hub" });
     assert.strictEqual(t.s.p.tut, 5);
     drumSpot(t.s);
-    for (let i = 0; i < TUTORIAL.drumPower / DRUMS[0].power; i++) {
+    for (let i = 0; i < 40 && t.s.p.tut === 5; i++) {
       t.world.handle("a", "drum", {});
       t.step(0.2);
     }
@@ -197,7 +197,7 @@ describe("rules: movement and travel", () => {
     stand(t.s, pad.x, pad.z);
     t.world.handle("a", "travel", { to: "canyon" });
     assert.strictEqual(t.last("no").why, "locked");
-    t.world.handle("a", "travel", { to: "peaks" });
+    t.world.handle("a", "travel", { to: "nowhere" });
     assert.strictEqual(t.last("no").why, "soon");
     t.world.handle("a", "travel", { to: "constructor" });
     assert.strictEqual(t.s.zone, "hub");
@@ -221,16 +221,20 @@ describe("rules: money", () => {
   it("charges exact prices up to the maximum", () => {
     const t = setup((p) => {
       done(p);
-      p.coins = 1e12;
+      p.coins = 1e15;
+      p.zones = ZONES.map((z: any) => z.id);
+      for (const z of p.zones) p.quests[z] = { n: QUESTS[z as "meadow"].length, c: 0 };
     });
+    t.s.p.daily.list = [];
+    t.s.p.coins = 1e15;
     let paid = 0;
     for (const cost of ARMY.slotCosts) {
       t.world.handle("a", "buySlot", {});
       paid += cost;
     }
-    assert.strictEqual(t.s.p.coins, 1e12 - paid);
+    assert.strictEqual(t.s.p.coins, 1e15 - paid);
     t.world.handle("a", "buySlot", {});
-    assert.strictEqual(t.s.p.coins, 1e12 - paid);
+    assert.strictEqual(t.s.p.coins, 1e15 - paid);
     assert.strictEqual(t.last("no").why, "max");
   });
   it("sells only owned pets, once, and never the last one", () => {
@@ -248,7 +252,7 @@ describe("rules: money", () => {
   it("pays active pets only at home, and penned pets always", () => {
     const t = setup((p) => {
       done(p);
-      p.pets.push({ id: 3, s: "sparkfang", z: 2 });
+      p.pets.push({ id: 3, s: "sparkfang", z: 2, x: 0 });
     });
     const pen = SPECIES.sparkfang.income;
     const both = pen + R.petIncome({ s: "budling", z: 2 }) + R.petIncome({ s: "budling", z: 0 });
@@ -260,39 +264,40 @@ describe("rules: money", () => {
     t.step(5);
     assert.strictEqual(t.s.p.coins - before, pen * 5);
   });
-  it("caps offline earnings and ignores short breaks", () => {
-    const away = (secs: number) => {
-      const t = setup();
-      const p = R.newProfile();
+  it("sells only what the newest world allows", () => {
+    const t = setup((p) => {
       done(p);
-      p.pets.push({ id: 3, s: "sparkfang", z: 2 });
-      p.lastSeen = t.at() - secs * 1000;
-      t.world.join("b", "B", p);
-      return t.last("welcome", "b").offline?.coins ?? 0;
-    };
-    assert.strictEqual(away(30), 0);
-    assert.strictEqual(away(600), Math.floor(SPECIES.sparkfang.income * OFFLINE.rate * 600));
-    assert.strictEqual(away(1e7), Math.floor(SPECIES.sparkfang.income * OFFLINE.rate * OFFLINE.capHours * 3600));
+      p.coins = 1e14;
+    });
+    for (let i = 0; i < 30; i++) for (const [type, m] of [["upDrum", {}], ["upPlot", {}], ["buySlot", {}], ["upgrade", { k: "fist" }]] as const) t.world.handle("a", type, m);
+    assert.deepStrictEqual([t.s.p.drum, t.s.p.plot, t.s.p.slots, t.s.p.up.fist], [3, 1, 4, 8]);
+    assert.strictEqual(t.last("no").why, "world");
   });
   it("applies event multipliers to what is earned, not to what is sold", () => {
     const t = setup(done);
     t.world.setKnobs({ coinsMultiplier: 3, powerMultiplier: 2 });
     drumSpot(t.s);
     t.world.handle("a", "drum", {});
-    assert.strictEqual(t.s.p.power, DRUMS[0].power * 2);
+    assert.strictEqual(t.s.p.power, Math.round(DRUMS[0].power * (DRUM.fullAfter / DRUM.holdEvery) * 2));
     const price = R.petPrice(t.s.p.pets[1]);
     const before = t.s.p.coins;
     t.world.handle("a", "sell", { id: 2 });
     assert.strictEqual(t.s.p.coins - before, price);
   });
-  it("gives index rewards once and only when reached", () => {
+  it("pays a complete world once: income for good and a Mystery Soul", () => {
     const t = setup(done);
-    t.world.handle("a", "indexReward", {});
-    assert.strictEqual(t.s.p.rewards, 0);
-    t.s.p.index = { "budling:0": 1, "budling:1": 1, "budling:2": 1 };
-    t.world.handle("a", "indexReward", {});
-    t.world.handle("a", "indexReward", {});
-    assert.strictEqual(t.s.p.rewards, 1);
+    t.world.handle("a", "claimWorld", { zone: "meadow" });
+    assert.deepStrictEqual(t.s.p.worlds, []);
+    for (const id of speciesOf("meadow")) t.s.p.index[id] = 1;
+    const before = R.incomeBonus(t.s.p);
+    t.world.handle("a", "claimWorld", { zone: "meadow" });
+    t.world.handle("a", "claimWorld", { zone: "meadow" });
+    assert.deepStrictEqual([t.s.p.worlds, t.s.p.souls], [["meadow"], 1]);
+    assert.ok(Math.abs(R.incomeBonus(t.s.p) - before - 0.1) < 1e-9);
+    t.world.handle("a", "soul", {});
+    t.world.handle("a", "soul", {});
+    assert.deepStrictEqual([t.s.p.souls, t.s.p.pets.length], [0, 3]);
+    assert.strictEqual(SPECIES[t.last("soulOpened").pet.s].zone, "meadow", "only from worlds that are open");
   });
   it("counts videos and hands over the item exactly at the goal", () => {
     const t = setup(done);
@@ -312,14 +317,16 @@ describe("rules: drum", () => {
     assert.strictEqual(t.s.p.power, 0);
     drumSpot(t.s);
     for (let i = 0; i < 200; i++) t.world.handle("a", "drum", {});
-    assert.ok(t.s.p.power <= 3 * DRUMS[0].power);
+    assert.ok(t.s.p.power <= 6 * DRUMS[0].power);
     t.step(5);
     const from = t.s.p.power;
     for (let i = 0; i < 100; i++) {
       t.world.handle("a", "drum", {});
       t.step(0.1);
     }
-    assert.ok(t.s.p.power - from <= DRUMS[0].power * (10 * DRUM.maxRate + 3));
+    // Clicking as fast as allowed earns what holding earns, plus the small rhythm bonus.
+    const held = (DRUMS[0].power / DRUM.holdEvery) * 10;
+    assert.ok(t.s.p.power - from <= held * (1 + DRUM.beatBonus) + 200, `${t.s.p.power - from} against ${held}`);
   });
   it("rewards the beat once per beat and believes no faraway clock", () => {
     const t = setup(done);
@@ -336,57 +343,386 @@ describe("rules: drum", () => {
   });
 });
 
+const fight = (s: any, zone = "meadow") => {
+  s.p.zones = ZONES.slice(0, ZONES.findIndex((z: any) => z.id === zone) + 1).map((z: any) => z.id);
+  s.zone = zone;
+  stand(s, WILD[zone as "meadow"].boss.x, WILD[zone as "meadow"].boss.z + 5);
+};
+const solo = (p: any) => {
+  done(p);
+  p.pets = [{ id: 1, s: "budling", z: 2, x: 0 }];
+  p.active = [];
+};
+
 describe("rules: bosses", () => {
-  const fight = (t: any, s: any) => {
-    s.p.zones = ["meadow"];
-    s.zone = "meadow";
-    stand(s, WILD.meadow.boss.x, WILD.meadow.boss.z + 5);
-  };
-  it("are shared, reward everyone who helped and open the next zone", () => {
-    const t = setup((p) => {
-      done(p);
-      p.pets = p.active = [];
-    });
-    const b = t.add("b");
-    const lazy = t.add("c");
-    for (const s of [t.s, b, lazy]) fight(t, s);
+  it("are shared, but every door needs a real share of the damage", () => {
+    const t = setup(solo);
+    const [b, weak, lazy] = ["b", "c", "d"].map((id) => t.add(id));
+    for (const s of [t.s, b, weak, lazy]) fight(s);
     const boss = t.world.bosses.meadow;
-    t.world.hurtBoss(t.s, boss, boss.max * 0.6, t.at());
-    t.world.hurtBoss(b, boss, boss.max * 0.4, t.at());
-    const first = BOSSES.meadow.coins + BOSSES.meadow.firstCoins;
-    assert.deepStrictEqual([t.s.p.coins, b.p.coins, lazy.p.coins], [first, first, 0]);
-    assert.ok(t.s.p.zones.includes("canyon") && b.p.zones.includes("canyon") && !lazy.p.zones.includes("canyon"));
-    assert.strictEqual(t.last("bossWin", "b").unlocked, "canyon");
+    for (const s of [t.s, b, weak]) t.world.hurtBoss(s, boss, 1, t.at());
+    assert.strictEqual(boss.max, BOSSES.meadow.hp * (1 + 2 * BOSS_RULES.perFighter), "tougher for every fighter");
+    t.world.hurtBoss(weak, boss, boss.max * 0.09, t.at());
+    t.world.hurtBoss(b, boss, boss.max * 0.11, t.at());
+    t.world.hurtBoss(t.s, boss, boss.max, t.at());
+    assert.ok(t.s.p.zones.includes("canyon") && b.p.zones.includes("canyon"));
+    assert.ok(!weak.p.zones.includes("canyon") && !lazy.p.zones.includes("canyon"));
+    assert.deepStrictEqual([t.last("bossWin", "b").real, t.last("bossWin", "b").unlocked, t.last("bossWin", "c").real], [true, "canyon", false]);
+    assert.strictEqual(weak.p.coins, BOSSES.meadow.coins, "Coins for everyone who helped");
+    assert.strictEqual(lazy.p.coins, 0);
+    assert.ok(t.last("card", "b") && !t.last("card", "c"), "a card for a real share only");
     t.step(BOSSES.meadow.respawn + 1);
-    assert.strictEqual(t.world.bosses.meadow.hp, boss.max);
-    t.world.hurtBoss(t.s, t.world.bosses.meadow, boss.max, t.at());
-    assert.strictEqual(t.s.p.coins, first + BOSSES.meadow.coins, "the first-win bonus comes once");
+    assert.deepStrictEqual([t.world.bosses.meadow.hp, t.world.bosses.meadow.state], [BOSSES.meadow.hp, "idle"], "and it comes back at its own size");
+    assert.ok(t.s.p.zones.includes("canyon"), "the door stays open");
+  });
+  it("give the first catch always, also with a full army or when the player walks off", () => {
+    const t = setup(done);
+    fight(t.s);
+    t.world.hurtBoss(t.s, t.world.bosses.meadow, 1e18, t.at());
+    t.world.handle("a", "summon", { i: BOSS_CARD });
+    const id = bossSpecies("meadow");
+    assert.deepStrictEqual(t.s.p.pets.at(-1).s, id);
+    assert.strictEqual(t.last("summoned").active, false, "two slots are taken: Storage");
+    const b = t.add("b", done);
+    fight(b);
+    t.step(BOSSES.meadow.respawn + 1);
+    t.world.hurtBoss(b, t.world.bosses.meadow, 1e18, t.at());
+    t.world.leave("b"); // the connection is gone at the kill
+    assert.ok(b.p.pets.some((x: any) => x.s === id), "kept");
+    assert.ok(b.p.zones.includes("canyon"));
+  });
+  it("can be joined in the middle and shrink again when a fighter leaves", () => {
+    const t = setup(solo);
+    const b = t.add("b");
+    fight(t.s);
+    fight(b);
+    const boss = t.world.bosses.meadow;
+    t.world.hurtBoss(t.s, boss, boss.max / 2, t.at());
+    t.world.hurtBoss(b, boss, 1, t.at());
+    assert.ok(boss.max > BOSSES.meadow.hp);
+    stand(b, 0, 40);
+    for (let i = 0; i < 32; i++) {
+      t.step(1);
+      t.s.down = false;
+      t.s.hp = PLAYER.hp;
+      t.world.hurtBoss(t.s, t.world.bosses.meadow, 1, t.at());
+    }
+    assert.strictEqual(Math.round(t.world.bosses.meadow.max), BOSSES.meadow.hp);
   });
   it("warn before they strike, and only hit who stayed in the warning", () => {
     const t = setup(done);
-    fight(t, t.s);
-    const b = t.add("b", done);
-    fight(t, b);
+    fight(t.s);
     const boss = t.world.bosses.meadow;
     t.world.hurtBoss(t.s, boss, 10, t.at());
-    while (!boss.attack) t.step(0.1);
+    while (!boss.landing.length) t.step(0.1);
     const warned = t.at();
-    const windup = boss.attack.windup;
-    assert.ok(windup >= 1);
-    stand(b, 0, WILD.meadow.boss.z + 20);
-    const hp = b.hp;
-    while (boss.attack) t.step(0.1);
-    assert.ok(t.at() - warned >= windup * 1000 - 100);
+    assert.ok(boss.landing[0].at - warned >= 900);
+    stand(t.s, 0, WILD.meadow.boss.z + 23);
+    while (boss.landing.length) t.step(0.1);
+    assert.strictEqual(t.s.hp, PLAYER.hp);
+    stand(t.s, boss.x, boss.z + 4);
+    for (let i = 0; i < 200 && t.s.hp === PLAYER.hp; i++) {
+      t.world.hurtBoss(t.s, boss, 1, t.at());
+      t.step(0.1);
+    }
     assert.ok(t.s.hp < PLAYER.hp);
-    assert.strictEqual(b.hp, hp);
+  });
+  it("have three attacks or more, one of their own, and always leave a safe place", () => {
+    for (const z of ZONES as any[]) {
+      const list = (BOSSES as any)[z.id].attacks;
+      assert.ok(list.length >= 3 && list.filter((a: any) => a.unique).length === 1, z.id);
+      const home = (WILD as any)[z.id].boss;
+      for (const a of list) for (let i = 0; i < (a.gap ? a.count : 1); i++) {
+        const target = { x: home.x + 3, z: home.z + 4 };
+        const shapes = (SHAPES as any)[a.kind](a, { x: home.x, z: home.z, yaw: 0.6, zone: z.id }, i, [target], target, () => 0.3, 0.3);
+        let safe = 0;
+        for (let x = -home.r; x <= home.r; x += 1) for (let q = -home.r; q <= home.r; q += 1) if (Math.hypot(x, q) < home.r && !inShape({ shapes }, home.x + x, home.z + q)) safe++;
+        assert.ok(safe > 40, `${z.id} ${a.kind} leaves ${safe} m2`);
+      }
+    }
+    const own = ZONES.map((z: any) => (BOSSES as any)[z.id].attacks.find((a: any) => a.unique).kind);
+    assert.strictEqual(new Set(own).size, 10);
+  });
+  it("grow stronger below half health, and recover from a fight that takes too long", () => {
+    const t = setup(done);
+    fight(t.s);
+    const boss = t.world.bosses.meadow;
+    t.world.hurtBoss(t.s, boss, boss.max * 0.51, t.at());
+    assert.strictEqual(boss.strong, true);
+    const hold = (secs: number) => {
+      for (let i = 0; i < secs; i++) {
+        t.step(1);
+        t.s.down = false;
+        t.s.hp = PLAYER.hp;
+        t.world.hurtBoss(t.s, boss, 1, t.at());
+      }
+    };
+    hold(BOSS_RULES.freshFor - 5);
+    const hp = boss.hp;
+    hold(20);
+    assert.ok(boss.hp > hp && t.sent.some((m: any) => m[1] === "bossRests"));
+  });
+  it("feel little of a player far below the recommended Power", () => {
+    const t = setup(done);
+    fight(t.s);
+    t.world.handle("a", "punch", { i: "boss" });
+    assert.ok(t.last("punched").dmg < 0.01);
+    t.s.p.power = BOSSES.meadow.power;
+    t.step(1);
+    t.world.handle("a", "punch", { i: "boss" });
+    assert.ok(t.last("punched").dmg > 100);
+  });
+  it("cannot be beaten by pets alone from a safe distance, nor strike late at who comes back", () => {
+    const t = setup((p) => {
+      done(p);
+      p.pets = [{ id: 1, s: "bloomboar", z: 4, x: 1e6 }];
+      p.active = [1];
+      p.power = BOSSES.meadow.power;
+    });
+    fight(t.s);
+    t.world.handle("a", "punch", { i: "boss" });
+    const boss = t.world.bosses.meadow;
+    while (!boss.landing.length) t.step(0.1);
+    stand(t.s, 0, 40);
+    t.step(3);
+    const hp = boss.hp;
+    t.step(8);
+    assert.strictEqual(boss.hp, hp);
+    assert.deepStrictEqual([boss.landing.length, boss.steps.length], [0, 0]);
+    const health = t.s.hp;
+    stand(t.s, boss.x, boss.z + 4);
+    t.step(0.2);
+    assert.ok(t.s.hp >= health);
+  });
+  it("break off their attack when they turn furious", () => {
+    const t = setup(done);
+    fight(t.s);
+    const boss = t.world.bosses.meadow;
+    t.world.hurtBoss(t.s, boss, 1, t.at());
+    while (!boss.landing.length) t.step(0.1);
+    t.world.hurtBoss(t.s, boss, boss.max * 0.6, t.at());
+    assert.strictEqual(boss.landing.length + boss.steps.length, 0);
+  });
+  it("never lose a card: a second win brings the first along, a full storage pays its price", () => {
+    const t = setup(done);
+    fight(t.s);
+    t.world.hurtBoss(t.s, t.world.bosses.meadow, 1e18, t.at());
+    t.world.giveCard(t.s, t.world.bosses.meadow, bossSpecies("meadow"), t.at());
+    assert.strictEqual(t.s.p.pets.filter((x: any) => x.s === "grovewarden").length, 1);
+    t.s.p.pets = Array.from({ length: ARMY.storageMax }, (_, i) => ({ id: i + 1, s: "budling", z: 0, x: 0 }));
+    const coins = t.s.p.coins;
+    t.world.takeCard(t.s);
+    assert.ok(t.s.p.coins > coins && t.s.p.pets.length === ARMY.storageMax);
   });
   it("heal when everyone has left", () => {
     const t = setup(done);
-    fight(t, t.s);
+    fight(t.s);
     t.world.hurtBoss(t.s, t.world.bosses.meadow, 100, t.at());
     stand(t.s, 0, 40);
-    t.step(20);
+    t.step(BOSS_RULES.resetAfter + 2);
     assert.deepStrictEqual([t.world.bosses.meadow.state, t.world.bosses.meadow.hp], ["idle", BOSSES.meadow.hp]);
+  });
+  it("cannot hurt anyone during their entrance", () => {
+    const t = setup(done);
+    fight(t.s);
+    t.world.handle("a", "met", {});
+    t.world.hurtPlayer(t.s, 50, t.at());
+    assert.deepStrictEqual([t.s.hp, t.s.p.met], [PLAYER.hp, ["meadow"]]);
+  });
+  it("pay stars once", () => {
+    const t = setup(done);
+    fight(t.s);
+    t.world.hurtBoss(t.s, t.world.bosses.meadow, 1e18, t.at());
+    assert.strictEqual(t.s.p.stars.meadow, 7);
+    assert.ok(t.last("bossWin").bonus > 0);
+    t.step(BOSSES.meadow.respawn + 1);
+    fight(t.s);
+    t.world.hurtBoss(t.s, t.world.bosses.meadow, 1e18, t.at());
+    assert.strictEqual(t.last("bossWin").bonus, 0);
+  });
+});
+
+describe("rules: doors", () => {
+  it("are personal and checked here", () => {
+    const t = setup(done);
+    const b = t.add("b", done);
+    for (const s of [t.s, b]) {
+      fight(s);
+      stand(s, WILD.meadow.door.x, WILD.meadow.door.z);
+    }
+    t.s.p.zones.push("canyon");
+    for (const id of ["a", "b"]) t.world.handle(id, "travel", { to: "canyon", by: "door" });
+    assert.deepStrictEqual([t.s.zone, b.zone], ["canyon", "meadow"]);
+    assert.strictEqual(t.last("no", "b").why, "locked");
+    stand(t.s, WILD.canyon.back.x, WILD.canyon.back.z);
+    t.world.handle("a", "travel", { to: "meadow", by: "back" });
+    assert.deepStrictEqual([t.s.zone, t.s.z], ["meadow", WILD.meadow.fromDoor.z]);
+  });
+  it("refuse faked trips: too far, another door, a world further on", () => {
+    const t = setup(done);
+    fight(t.s);
+    t.s.p.zones.push("canyon", "peaks");
+    stand(t.s, 0, 40);
+    for (const m of [{ to: "canyon", by: "door" }, { to: "peaks", by: "door" }, { to: "peaks" }, { to: "canyon", by: "back" }, { to: "canyon", by: "magic" }]) t.world.handle("a", "travel", m);
+    stand(t.s, WILD.meadow.door.x, WILD.meadow.door.z);
+    t.world.handle("a", "travel", { to: "peaks", by: "door" });
+    assert.strictEqual(t.s.zone, "meadow");
+  });
+  it("keep the same wild creatures when a player goes away and comes back", () => {
+    const t = setup(done);
+    fight(t.s);
+    t.world.place(t.s, "hub");
+    t.world.place(t.s, "meadow");
+    const seen = [...t.s.wild.values()].map((w: any) => w.n + w.s);
+    t.world.place(t.s, "hub");
+    t.world.place(t.s, "meadow");
+    assert.deepStrictEqual([...t.s.wild.values()].map((w: any) => w.n + w.s), seen);
+  });
+});
+
+describe("rules: away", () => {
+  const back = (secs: number, change: (p: any) => void = () => null) => {
+    const t = setup();
+    const p = R.newProfile() as any;
+    done(p);
+    p.pets.push({ id: 3, s: "sparkfang", z: 2, x: 0 });
+    p.lastSeen = t.at() - secs * 1000;
+    change(p);
+    const s = t.world.join("b", "B", p);
+    return { t, p, s, got: t.last("welcome", "b").offline };
+  };
+  it("pays full, then less, then nothing more: 1, 10, 24 and 100 hours", () => {
+    const h = (n: number) => back(n * 3600).got;
+    assert.strictEqual(back(30).got, null);
+    const one = h(1).coins;
+    const ten = h(10).coins;
+    const day = h(24).coins;
+    assert.ok(Math.abs(ten / one - 10) < 0.1);
+    assert.ok(Math.abs(day / one - (10 + 14 * OFFLINE.slowRate)) < 0.1);
+    assert.strictEqual(h(100).coins, day);
+    assert.ok(h(1).power > 0, "pets train too");
+  });
+  it("never wins a boss, catches a creature or opens a door", () => {
+    const { p } = back(100 * 3600);
+    assert.deepStrictEqual([p.pets.length, p.zones, p.wins], [3, ["meadow"], {}]);
+  });
+  it("gives nothing for a clock set back or for joining again and again", () => {
+    assert.strictEqual(back(-5 * 3600).got, null);
+    const { t, p } = back(3600);
+    const coins = p.coins;
+    for (let i = 0; i < 20; i++) {
+      t.world.leave("b");
+      t.world.join("b", "B", p);
+    }
+    assert.strictEqual(p.coins, coins);
+    assert.ok(p.rested <= 3600 * RESTED.perAway + 1);
+  });
+  it("charges the rested bonus, which runs out", () => {
+    const { t, p } = back(10 * 3600);
+    assert.ok(p.rested > 600 && p.rested <= RESTED.max);
+    const r = R.income(p, true, t.at());
+    p.rested = 0;
+    assert.ok(Math.abs(r / R.income(p, true, t.at()) - 1 - RESTED.bonus) < 0.01);
+  });
+});
+
+describe("rules: quests, gifts and treasure", () => {
+  it("run a chain of 8 to 12 per world and pay each quest once", () => {
+    for (const z of ZONES as any[]) {
+      const list = (QUESTS as any)[z.id];
+      assert.ok(list.length >= 8 && list.length <= 12, z.id);
+      for (const q of list) assert.ok(R.questText(q, z.id).length > 5 && !R.questText(q, z.id).includes("undefined"), JSON.stringify(q));
+    }
+    const t = setup(done);
+    fight(t.s);
+    t.world.summoned(t.s, { s: "sparkfang", z: 1 });
+    assert.strictEqual(t.s.p.quests.meadow?.n ?? 0, 0);
+    for (let i = 0; i < 2; i++) t.world.summoned(t.s, { s: "budling", z: 1 });
+    assert.strictEqual(t.s.p.quests.meadow.n, 1);
+    const coins = t.s.p.coins;
+    assert.ok(coins > 0);
+    t.world.summoned(t.s, { s: "budling", z: 1 });
+    assert.strictEqual(t.s.p.coins, coins);
+  });
+  it("finish at once what was already done", () => {
+    const t = setup((p) => {
+      done(p);
+      p.places = ["canyon:0"];
+      p.zones = ["meadow", "canyon"];
+    });
+    assert.strictEqual(t.s.p.quests.canyon.n, 1);
+  });
+  it("find landmarks and open chests only when really there", () => {
+    const t = setup(done);
+    fight(t.s);
+    t.world.handle("a", "openChest", {});
+    assert.strictEqual(t.last("no").why, "gone");
+    t.s.chestAt = t.at();
+    t.step(1.1);
+    const c = t.last("chest");
+    stand(t.s, c.x + 30, c.z);
+    t.world.handle("a", "openChest", {});
+    assert.ok(!t.last("chestOpened"));
+    stand(t.s, c.x, c.z);
+    t.world.handle("a", "openChest", {});
+    t.world.handle("a", "openChest", {});
+    assert.strictEqual(t.sent.filter((m: any) => m[1] === "chestOpened").length, 1);
+    const p = WILD.meadow.places[0];
+    stand(t.s, p.x, p.z);
+    t.step(3);
+    assert.deepStrictEqual(t.s.p.places, ["meadow:0"]);
+    assert.strictEqual(t.sent.filter((m: any) => m[1] === "place").length, 1);
+  });
+  it("turn daily quests over once a day, with one reroll", () => {
+    const t = setup(done);
+    const first = t.s.p.daily;
+    assert.strictEqual(first.list.length, DAILY.count);
+    assert.strictEqual(new Set(first.list.map((d: any) => d.q)).size, DAILY.count);
+    const was = first.list[0].q;
+    for (let i = 0; i < 3; i++) t.world.handle("a", "reroll", { i: 0 });
+    assert.notStrictEqual(t.s.p.daily.list[0].q, was);
+    assert.strictEqual(t.s.p.daily.rerolls, 0);
+    for (const i of [-1, 9, "x", null]) t.world.handle("a", "reroll", { i });
+    t.step(20);
+    assert.strictEqual(t.s.p.daily.day, first.day);
+    t.skip(86400);
+    t.step(11);
+    assert.strictEqual(t.s.p.daily.day, first.day + 1);
+    assert.strictEqual(t.s.p.daily.rerolls, DAILY.rerolls);
+  });
+  it("give one gift a day; a missed day pauses the track", () => {
+    const t = setup(done);
+    for (let i = 0; i < 3; i++) t.world.handle("a", "gift", {});
+    assert.strictEqual(t.s.p.gift.n, 1);
+    t.skip(5 * 86400);
+    t.world.handle("a", "gift", {});
+    assert.strictEqual(t.s.p.gift.n, 2);
+    assert.ok(t.last("gifted").power > 0 && GIFTS.length === 7);
+  });
+  it("pay the hunting bounty again and again", () => {
+    const t = setup(done);
+    fight(t.s);
+    for (let i = 0; i < BOUNTY.count * 2; i++) t.world.note(t.s, "beat");
+    assert.strictEqual(t.sent.filter((m: any) => m[1] === "questDone" && m[2].bounty).length, 2);
+  });
+});
+
+describe("rules: pets and luck", () => {
+  it("let pets learn by working and fighting", () => {
+    const t = setup(done);
+    const pet = t.s.p.pets[0];
+    const was = R.petPower(pet);
+    t.step(120);
+    assert.ok(R.petLevel(pet) > 1 && R.petPower(pet) > was);
+    assert.ok(t.last("level").n > 1);
+  });
+  it("bring a rare creature after long bad luck", () => {
+    const t = setup(done);
+    fight(t.s);
+    t.s.p.pity.meadow = { 4: 0, 6: 0, 7: 1e6 };
+    const w = t.world.spawn(t.s, 13);
+    assert.strictEqual(w.s, speciesOf("meadow")[7]);
+    assert.strictEqual(t.s.p.pity.meadow[7], 0);
   });
 });
 
@@ -394,17 +730,38 @@ describe("rules: saved profiles", () => {
   it("repair anything that was stored", () => {
     const p: any = R.loadProfile({
       coins: -5, power: Infinity, slots: 99, drum: 50, plot: "x", up: { speed: 1e9, punch: null }, pets: [{ id: 1, s: "budling", z: 2 }, { id: 1, s: "budling", z: 2 }, { id: 2, s: "nope", z: 0 }, null, { id: 3, s: "solwyrm", z: 9 }],
-      active: [1, 1, 3, 77], index: { "budling:2": 1, "x:1": 1 }, zones: ["canyon", "moon"], tut: 2, boosts: { power2: 5, hack: 1 }, wins: { meadow: 2, x: 1 },
+      v: 2, active: [1, 1, 3, 77], index: { budling: 1, x: 1 }, zones: ["canyon", "moon"], tut: 2, boosts: { power2: 5, hack: 1 }, wins: { meadow: 2, x: 1 },
     });
     assert.deepStrictEqual([p.coins, p.power, p.slots, p.drum, p.plot, p.up.speed, p.up.punch], [0, 0, ARMY.startSlots + ARMY.slotCosts.length, DRUMS.length - 1, 0, 10, 0]);
     assert.deepStrictEqual(p.pets.map((x: any) => x.id), [1]);
-    assert.deepStrictEqual([p.active, p.index, p.zones, p.tut, p.boosts, p.wins], [[1], { "budling:2": 1 }, ["meadow", "canyon"], 1, { power2: 5 }, { meadow: 2 }]);
+    assert.deepStrictEqual([p.active, p.index, p.zones, p.tut, p.boosts, p.wins], [[1], { budling: 1 }, ["meadow", "canyon"], 1, { power2: 5 }, { meadow: 2 }]);
     for (const bad of [null, 5, "x", []] as any[]) assert.strictEqual((R.loadProfile(bad) as any).tut, 1);
+  });
+  it("move from the two-world game without losing anything", () => {
+    const old = {
+      v: 1, coins: 5e6, power: 9e5, slots: 4, drum: 3, plot: 2, up: { speed: 3, punch: 2, crit: 1, income: 5 }, rewards: 1,
+      pets: [{ id: 1, s: "shroomp", z: 3 }, { id: 2, s: "bloomboar", z: 2 }, { id: 9, s: "emberkit", z: 4 }], active: [1, 9], nextPet: 10,
+      index: { "shroomp:3": 2, "shroomp:1": 1, "bloomboar:2": 2, "emberkit:4": 1, "budling:0": 2, "budling:2": 2 }, zones: ["meadow", "canyon"], wins: { meadow: 3, canyon: 1 }, tut: 7,
+    };
+    const p: any = R.loadProfile(old);
+    assert.deepStrictEqual(p.pets.map((x: any) => [x.id, x.s, x.z]), [[1, "mantis", 3], [2, "bloomboar", 2], [9, "emberkit", 4]]);
+    assert.deepStrictEqual([p.active, p.power, p.slots, p.up.income], [[1, 9], 9e5, 4, 5]);
+    assert.strictEqual(p.coins, 5e6 + 12000, "a reached Index reward that was not taken is paid once");
+    assert.ok(DRUMS[p.drum].power >= 2000 && PLOTS[p.plot].pen >= 12);
+    assert.deepStrictEqual([p.index.mantis, p.index.bloomboar, p.sizes.mantis, p.sizes.budling], [1, 2, (1 << 3) | (1 << 1), 5]);
+    assert.deepStrictEqual(p.zones, ["meadow", "canyon", "peaks"], "a boss beaten before opens the world built since");
+    assert.deepStrictEqual(R.loadProfile(JSON.parse(JSON.stringify(p))), p, "and only once");
+  });
+  it("stay exact for the largest numbers of the game", () => {
+    for (const d of DRUMS as any[]) assert.ok(Number.isSafeInteger(d.cost) && Number.isSafeInteger(d.teaches), d.name);
+    assert.ok(R.fmt(4.7e15).length <= 6);
   });
   it("come back unchanged", () => {
     const p: any = R.newProfile();
     done(p);
     p.coins = 123.5;
+    p.index = { budling: 1 };
+    p.sizes = { budling: 5 };
     assert.deepStrictEqual(R.loadProfile(JSON.parse(JSON.stringify(p))), p);
   });
   it("shorten numbers", () => assert.deepStrictEqual([0, 5400, 99999, 150000, 12.5e6, 3.4e6, 1.2e9, 5.6e12].map(R.fmt), ["0", "5,400", "99,999", "150K", "12.5M", "3.4M", "1.2B", "5.6T"]));

@@ -35,7 +35,7 @@ async function topIncome() {
   return board.rows;
 }
 
-const petText = (list: any[]) => list.map((p) => `${p.id}:${p.s}:${p.z}`).join(",");
+const petText = (list: any[]) => list.map((p) => `${p.id}:${p.s}:${p.z}${p.g ? ":1" : ""}`).join(",");
 
 /**
  * One hub with six camps. The room runs the same rules as the browser (shared/world.js) and is the

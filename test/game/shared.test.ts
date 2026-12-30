@@ -24,6 +24,12 @@ describe("shared rules", () => {
       assert.ok((WILD as any)[s.zone], id);
       assert.strictEqual(s.bands.length, 3);
     }
+    for (const z of B.ZONES as any[]) {
+      const eight = B.speciesOf(z.id).map((id) => (B.SPECIES as any)[id]);
+      assert.strictEqual(eight.length, 8, z.id);
+      assert.deepStrictEqual(eight.map((s) => s.boss), [false, false, false, false, false, true, false, false], z.id);
+      assert.ok((B.BOSSES as any)[z.id].power > 0 && (WILD as any)[z.id].places.length >= 2, z.id);
+    }
     for (const zone of Object.keys(WILD)) for (const band of [0, 1, 2]) assert.ok(Object.values(B.SPECIES).some((s: any) => s.zone === zone && s.bands[band] > 0));
   });
   it("sell nothing for Gems or Robux", () => {
