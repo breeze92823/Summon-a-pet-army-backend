@@ -1,6 +1,6 @@
 import assert from "node:assert";
 
-import { ARMY, BOSSES, BOSS_RULES, BOUNTY, COMBAT, DAILY, DRUM, DRUMS, GIFTS, OFFLINE, PLAYER, PLOTS, QUESTS, RESTED, SPECIES, TUTORIAL, ZONES, bossSpecies, speciesOf } from "../../src/shared/balance.js";
+import { ARMY, BOSSES, BOSS_RULES, BOUNTY, COMBAT, DAILY, DRUM, DRUMS, GIFTS, OFFLINE, PET, PLAYER, PLOTS, QUESTS, RESTED, SPECIES, TUTORIAL, ZONES, bossSpecies, speciesOf } from "../../src/shared/balance.js";
 import { BOSS_CARD, PLOT, WILD, padOf, plotToWorld } from "../../src/shared/layout.js";
 import * as R from "../../src/shared/rules.js";
 import { GameWorld, SHAPES, inShape } from "../../src/shared/world.js";
@@ -317,29 +317,32 @@ describe("rules: drum", () => {
     assert.strictEqual(t.s.p.power, 0);
     drumSpot(t.s);
     for (let i = 0; i < 200; i++) t.world.handle("a", "drum", {});
-    assert.ok(t.s.p.power <= 6 * DRUMS[0].power);
+    assert.strictEqual(t.sent.filter((m: any) => m[1] === "beat").length, 1, "one beat, then the drum needs its time");
     t.step(5);
     const from = t.s.p.power;
     for (let i = 0; i < 100; i++) {
       t.world.handle("a", "drum", {});
       t.step(0.1);
     }
-    // Clicking as fast as allowed earns what holding earns, plus the small rhythm bonus.
-    const held = (DRUMS[0].power / DRUM.holdEvery) * 10;
-    assert.ok(t.s.p.power - from <= held * (1 + DRUM.beatBonus) + 200, `${t.s.p.power - from} against ${held}`);
+    assert.ok(t.sent.filter((m: any) => m[1] === "beat").length <= 1 + Math.ceil(10 / (DRUM.cooldown - DRUM.slack)));
+    // A beat pays for the time since the last one, so sending them early earns nothing extra.
+    const held = (DRUMS[0].power / DRUM.holdEvery) * (10 + DRUM.fullAfter);
+    assert.ok(t.s.p.power - from <= held * (1 + DRUM.beatBonus), `${t.s.p.power - from} against ${held}`);
   });
-  it("rewards the beat once per beat and believes no faraway clock", () => {
+  it("rewards a beat right when the drum is ready and believes no faraway clock", () => {
     const t = setup(done);
     drumSpot(t.s);
-    const beatMs = DRUM.beat * 1000;
-    const next = Math.ceil(t.at() / beatMs) * beatMs;
-    t.world.handle("a", "drum", { t: next });
-    assert.strictEqual(t.last("beat").onBeat, true);
-    t.world.handle("a", "drum", { t: next + 5 });
-    assert.strictEqual(t.last("beat").onBeat, false);
-    t.step(2);
-    t.world.handle("a", "drum", { t: next + beatMs * 1000 });
-    assert.strictEqual(t.last("beat").onBeat, false);
+    const beat = (at: number) => {
+      t.world.handle("a", "drum", { t: at });
+      return t.last("beat").onBeat;
+    };
+    assert.strictEqual(beat(t.at()), false, "the first one has nothing to follow");
+    t.step(DRUM.cooldown + 0.1);
+    assert.strictEqual(beat(t.at()), true);
+    t.step(DRUM.cooldown + 1);
+    assert.strictEqual(beat(t.at()), false, "late");
+    t.step(DRUM.cooldown);
+    assert.strictEqual(beat(t.at() + 500000), false);
   });
 });
 
@@ -723,6 +726,132 @@ describe("rules: pets and luck", () => {
     const w = t.world.spawn(t.s, 13);
     assert.strictEqual(w.s, speciesOf("meadow")[7]);
     assert.strictEqual(t.s.p.pity.meadow[7], 0);
+  });
+});
+
+describe("rules: health of the own pets", () => {
+  // Two pets of the given kinds in the Meadow, next to a creature that cannot be beaten.
+  const war = (a: any, b: any = { s: "budling", z: 2 }) => {
+    const t = setup((p: any) => {
+      done(p);
+      p.pets = [{ id: 1, x: 0, ...a }, ...(b ? [{ id: 2, x: 0, ...b }] : [])];
+      p.active = p.pets.map((x: any) => x.id);
+    });
+    stand(t.s, padOf("meadow").x, padOf("meadow").z);
+    t.world.handle("a", "travel", { to: "meadow" });
+    const w = t.s.wild.get(0);
+    w.hp = w.max = 1e9;
+    stand(t.s, w.x, w.zz + 1);
+    const hit = (i = 0, dmg = 1e6) => t.world.hurtPet(t.s, t.s.p.pets[i], dmg, t.at(), 0);
+    // The game reports its place all the time; without that the rescue timer stands still.
+    const play = (secs: number) => {
+      for (let i = 0; i < secs * 10; i++) {
+        t.world.handle("a", "pose", {});
+        t.step(0.1);
+      }
+    };
+    return { ...t, w, hit, play };
+  };
+  const rare = (wanted: string) => speciesOf("meadow").find((id: string) => SPECIES[id].rarity === wanted);
+  const far = (t: any) => stand(t.s, t.s.x, t.s.z + 9);
+
+  it("stops the pets soon after their player's last punch", () => {
+    const t = war({ s: "budling", z: 2 });
+    t.world.handle("a", "punch", { i: 0 });
+    t.step(PET.stay + 0.2);
+    const n = t.sent.filter((m: any) => m[1] === "petHit").length;
+    assert.ok(n > 0);
+    t.step(10);
+    assert.strictEqual(t.sent.filter((m: any) => m[1] === "petHit").length, n);
+  });
+  it("loses a common pet that nobody saves, but not what the Index knows", () => {
+    const t = war({ s: "budling", z: 2 });
+    t.s.p.index.budling = 1;
+    t.hit();
+    assert.strictEqual(t.last("petHp").fall, PET.rescue);
+    far(t);
+    t.play(PET.rescue - 1);
+    assert.strictEqual(t.s.p.pets.length, 2, "still time");
+    t.play(1.5);
+    assert.deepStrictEqual([t.s.p.pets.map((x: any) => x.id), t.s.p.active, t.s.p.index.budling], [[2], [2], 1]);
+    assert.strictEqual(t.last("petLost").id, 1);
+  });
+  it("saves a fallen pet whose player stands beside it, without a break", () => {
+    const t = war({ s: "budling", z: 2 });
+    t.hit();
+    const { x, z } = t.last("petHp");
+    stand(t.s, x, z);
+    t.play(PET.save - 0.5);
+    stand(t.s, x + 9, z);
+    t.play(0.3);
+    stand(t.s, x, z);
+    t.play(PET.save - 0.5);
+    assert.strictEqual(t.last("petSaved"), undefined);
+    t.play(0.8);
+    assert.strictEqual(t.last("petSaved").id, 1);
+    t.hit();
+    assert.strictEqual(t.world.resting(t.s, t.s.p.pets[0]), false, "safe for a moment");
+    t.play(PET.rescue + 5);
+    assert.strictEqual(t.s.p.pets.length, 2);
+  });
+  it("only lets rare, golden, boss and last pets faint", () => {
+    const kinds: any[] = [{ s: rare("legendary"), z: 0 }, { s: "budling", z: 0, g: 1 }, { s: bossSpecies("meadow"), z: 0 }];
+    for (const kind of [...kinds, null]) {
+      const t = kind ? war(kind) : war({ s: "budling", z: 0 }, null);
+      t.hit();
+      assert.ok(t.last("petHp").rest > 0 && t.last("petHp").fall === 0, JSON.stringify(kind));
+      t.play(PET.rest + 2);
+      assert.strictEqual(t.s.p.pets.length, kind ? 2 : 1);
+      assert.strictEqual(t.world.resting(t.s, t.s.p.pets[0]), false, "rested");
+    }
+    const both = war({ s: "budling", z: 0 });
+    both.hit(0);
+    both.hit(1);
+    far(both);
+    both.play(PET.rescue + 1);
+    assert.strictEqual(both.s.p.pets.length, 1, "never the whole army");
+  });
+  it("loses nothing while its player is cut off or knocked out", () => {
+    const cut = war({ s: "budling", z: 2 });
+    cut.hit();
+    far(cut);
+    cut.step(60);
+    assert.deepStrictEqual([cut.s.p.pets.length, cut.last("petLost")], [2, undefined]);
+    const ko = war({ s: "budling", z: 2 });
+    ko.hit();
+    ko.world.hurtPlayer(ko.s, 1000, ko.at());
+    ko.play(PET.rescue + 5);
+    assert.strictEqual(ko.s.p.pets.length, 2);
+  });
+  it("lets nobody dodge a loss by travelling, selling or putting the pet away", () => {
+    const t = war({ s: "budling", z: 2 });
+    t.hit();
+    for (const [type, m] of [["travel", { to: "hub" }], ["sell", { id: 1 }], ["unequip", { id: 1 }], ["equipBest", {}]] as const) {
+      t.world.handle("a", type, m);
+      assert.deepStrictEqual(t.last("no"), { type, why: "fallen" });
+    }
+  });
+  it("wakes a resting pet for Coins, and rests faster at home", () => {
+    const t = war({ s: rare("legendary"), z: 2 });
+    t.hit();
+    t.s.p.coins = 0;
+    t.world.handle("a", "wake", { id: 1 });
+    assert.strictEqual(t.last("no").why, "coins");
+    const cost = R.wakePrice(t.s.p, PET.rest);
+    t.s.p.coins = cost;
+    t.world.handle("a", "wake", { id: 1 });
+    assert.deepStrictEqual([t.s.p.coins, t.s.hurt.size], [0, 0]);
+    t.world.handle("a", "wake", { id: 1 });
+    t.hit();
+    t.world.place(t.s, "hub");
+    t.play(PET.rest / PET.homeRest + 2);
+    assert.strictEqual(t.s.hurt.size, 0);
+  });
+  it("never lets a pet fall before the tutorial is over", () => {
+    const t = war({ s: "budling", z: 2 });
+    t.s.p.tut = 3;
+    t.hit();
+    assert.strictEqual(t.world.resting(t.s, t.s.p.pets[0]), false);
   });
 });
 

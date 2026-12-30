@@ -3,7 +3,7 @@
 // the same class for its one player. Clients only send requests; everything is checked here.
 //
 // out(playerId, type, data) sends to one player, out(null, type, data, zone) to everyone in a zone.
-import { ARMY, BANNER_FROM, BOSSES, BOSS_RULES, BOUNTY, COMBAT, DAILY, DAY, DRUM, DRUMS, KNOBS, LEVELS, OFFLINE, PITY, PLAYER, PLOTS, QUESTS, RARE_SLOT, RARITY_ORDER, SHOP, SHOP_MAX_MINUTES, SPECIES, STARS, TREASURE, TUTORIAL, UPGRADES, WORLD_REWARD, ZONES, bossSpecies, zoneById } from './balance.js'
+import { ARMY, BANNER_FROM, BOSSES, BOSS_RULES, BOUNTY, COMBAT, DAILY, DAY, DRUM, DRUMS, KNOBS, LEVELS, OFFLINE, PET, PITY, PLAYER, PLOTS, QUESTS, RARE_SLOT, RARITY_ORDER, SHOP, SHOP_MAX_MINUTES, SPECIES, STARS, TREASURE, TUTORIAL, UPGRADES, WORLD_REWARD, ZONES, bossSpecies, zoneById } from './balance.js'
 import { BOSS_CARD, HUB, PLOT, PLOT_COUNT, PLOT_SPOTS, WILD, boundsOk, insidePlot, padOf, plotToWorld } from './layout.js'
 import * as R from './rules.js'
 
@@ -40,8 +40,11 @@ export class GameWorld {
       hp: PLAYER.hp, hurtAt: 0, safeUntil: 0, down: false,
       wild: new Map(), target: null, targetUntil: 0, petAt: [], poseAt: now, budget: TELEPORT_SLACK,
       seed: Math.floor(this.rand() * 2 ** 31), punches: 0, swings: 0, punchTokens: 2, punchAt: now, combo: 0, comboAt: 0,
-      drumTokens: 3, drumAt: now, beatAt: 0, drumClient: 0, drumBeat: -1, beats: 0, home: false, dirty: new Set(), joinedAt: now,
+      beatAt: 0, drumClient: 0, beats: 0, home: false, dirty: new Set(), joinedAt: now,
       memo: new Map(), // zone -> its wild creatures while the player is elsewhere
+      hurt: new Map(), // pet id -> { hp, at, rest, fall, save, x, z, safe }: only pets below full health
+      heardAt: now, // the last message of this player's game
+      fainted: 0, // changes whenever a pet faints or wakes
       sum: null, // cached income of the pen and the active pets
       chest: null, chestAt: now + TREASURE.every[0] * 500, xpAt: now,
     }
@@ -79,7 +82,7 @@ export class GameWorld {
   }
   // Everything a client needs to draw its world. Also sent again after a lost connection.
   welcome(s, offline = null) {
-    this.out(s.id, 'welcome', { id: s.id, plot: s.plot, seed: s.seed, punches: s.punches, now: this.clock(), profile: s.p, hp: s.hp, down: s.down, knobs: this.knobs, at: this.spotOf(s), wild: this.wildList(s), boss: this.bossView(s.zone), chest: this.chestView(s), offline })
+    this.out(s.id, 'welcome', { id: s.id, plot: s.plot, seed: s.seed, punches: s.punches, now: this.clock(), profile: s.p, hp: s.hp, down: s.down, army: this.armyView(s), knobs: this.knobs, at: this.spotOf(s), wild: this.wildList(s), boss: this.bossView(s.zone), chest: this.chestView(s), offline })
   }
   welcomeBack(id) {
     const s = this.players.get(id)
@@ -195,6 +198,7 @@ export class GameWorld {
     const s = this.players.get(id)
     const fn = Object.hasOwn(ACTIONS, type) ? ACTIONS[type] : null // never 'constructor' and the like
     if (!s || !fn) return
+    s.heardAt = this.clock()
     const why = fn.call(this, s, msg && typeof msg === 'object' ? msg : {})
     if (typeof why === 'string') this.out(id, 'no', { type, why })
     this.flush(s)
@@ -331,8 +335,6 @@ export class GameWorld {
   // Damage on a wild creature or the boss. Returns the new health.
   hurtWild(s, w, dmg, now) {
     w.hp = Math.max(0, w.hp - dmg)
-    s.target = w.i
-    s.targetUntil = now + 6000
     if (w.hp <= 0) {
       w.state = 'defeated'
       w.until = now + COMBAT.defeatedFor * 1000
@@ -340,6 +342,7 @@ export class GameWorld {
       if (s.p.tut === 1) this.setTut(s, 2)
       s.hp = Math.min(PLAYER.hp, s.hp + PLAYER.winHeal)
       this.out(s.id, 'hp', { hp: s.hp })
+      for (const pet of R.activePets(s.p)) this.healPet(s, pet, PET.winHeal)
       const power = R.reward(s.p, 'power', R.wildPower(s.p, w), this.knobs)
       s.p.spirit = Math.min(DRUM.spirit, s.p.spirit + DRUM.warm)
       const luck = (s.p.pity[s.zone] ??= { 4: 0, 6: 0, 7: 0 })
@@ -365,6 +368,114 @@ export class GameWorld {
       this.out(s.id, 'level', { id: pet.id, n })
     }
     if (top) this.note(s, 'level', top)
+  }
+
+  // --- Health of the own pets ---
+  // [id, health, full health, s of rest left, s left to save it, x, z] of every pet that is not at full health.
+  armyView(s) {
+    return [...s.hurt].map(([id, v]) => {
+      const pet = R.petById(s.p, id)
+      return pet && [id, v.hp, R.petHealth(pet), v.rest, v.fall, v.x, v.z]
+    }).filter(Boolean)
+  }
+  // Fallen or resting: it cannot fight.
+  resting(s, pet) {
+    const v = s.hurt.get(pet.id)
+    return !!v && (v.rest > 0 || v.fall > 0)
+  }
+  // How much harder this world hits pets.
+  wrath(s) {
+    return 1 + PET.grow * (zoneById(s.zone).n - 1)
+  }
+  fallen(s, id = null) {
+    for (const [k, v] of s.hurt) if (v.fall > 0 && (id === null || k === id)) return true
+    return false
+  }
+  hurtPet(s, pet, dmg, now, from) {
+    const max = R.petHealth(pet)
+    const v = s.hurt.get(pet.id) ?? { hp: max, at: 0, rest: 0, fall: 0, save: 0, x: 0, z: 0, safe: 0 }
+    if (v.rest > 0 || v.fall > 0 || now < v.safe) return
+    v.hp = Math.max(s.p.tut < TUTORIAL.goals ? max * PET.tutorialFloor : 0, v.hp - dmg)
+    v.at = now
+    if (v.hp <= 0) {
+      s.fainted++
+      const others = s.p.pets.length - [...s.hurt.values()].filter((q) => q.fall > 0).length
+      if (R.mortal(pet) && others > 1) {
+        v.fall = PET.rescue
+        v.save = 0
+        Object.assign(v, this.fallSpot(s, from))
+      } else v.rest = PET.rest
+    }
+    s.hurt.set(pet.id, v)
+    this.out(s.id, 'petHp', { id: pet.id, hp: v.hp, max, rest: v.rest, fall: v.fall, x: v.x, z: v.z, hit: dmg, from })
+  }
+  // Where it drops: a few steps from its player, toward the fight.
+  fallSpot(s, from) {
+    const b = this.bosses[s.zone]
+    const w = from === 'boss' ? { x: b.x, zz: b.z } : s.wild.get(from)
+    const a = Math.atan2(w.x - s.x, w.zz - s.z)
+    const arena = WILD[s.zone].boss
+    for (let i = 0; i < 6; i++) {
+      const at = a + (i % 2 ? -1 : 1) * (0.7 + this.rand() * 0.5 + i * 0.35)
+      const x = s.x + Math.sin(at) * 5.5
+      const z = s.z + Math.cos(at) * 5.5
+      if (boundsOk(s.zone, x, z) && (from !== 'boss' || Math.hypot(x - arena.x, z - arena.z) < arena.r - 2)) return { x, z }
+    }
+    return { x: s.x, z: s.z }
+  }
+  // Every tick: fallen pets wait for their player.
+  rescuePets(s, now, dt) {
+    const here = now - s.heardAt < PET.lost * 1000
+    for (const [id, v] of s.hurt) {
+      if (!(v.fall > 0)) continue
+      const pet = R.petById(s.p, id)
+      const beside = here && !s.down && Math.hypot(s.x - v.x, s.z - v.z) <= PET.reach
+      v.save = beside ? v.save + dt : 0
+      if (v.save >= PET.save) {
+        v.fall = 0
+        v.hp = R.petHealth(pet) * PET.savedHp
+        v.at = now
+        v.safe = now + PET.savedSafe * 1000
+        s.fainted++
+        this.out(s.id, 'petSaved', { id })
+        this.out(s.id, 'army', this.armyView(s))
+      } else if (s.down || now - s.heardAt > 15000) this.faint(s, v) // nobody loses a pet while knocked out or cut off
+      else if (here && !beside && (v.fall -= dt) <= 0) {
+        s.hurt.delete(id)
+        s.p.pets = s.p.pets.filter((x) => x !== pet)
+        s.p.active = s.p.active.filter((x) => x !== id)
+        s.dirty.add('pets').add('active')
+        this.out(s.id, 'petLost', { id, pet })
+      }
+    }
+  }
+  faint(s, v) {
+    v.fall = 0
+    v.rest = PET.rest
+    this.out(s.id, 'army', this.armyView(s))
+  }
+  healPet(s, pet, share) {
+    const v = s.hurt.get(pet.id)
+    if (!v || v.rest > 0 || v.fall > 0) return
+    const max = R.petHealth(pet)
+    v.hp += max * share
+    if (v.hp >= max) s.hurt.delete(pet.id)
+  }
+  // Once a second: resting pets wake up, hurt ones heal once nothing hits them.
+  restPets(s, now) {
+    if (!s.hurt.size) return
+    for (const [id, v] of s.hurt) {
+      const pet = R.petById(s.p, id)
+      if (!pet) s.hurt.delete(id)
+      else if (v.fall > 0) continue
+      else if (v.rest > 0) {
+        v.rest -= s.home ? PET.homeRest : 1
+        if (v.rest > 0) continue
+        s.hurt.delete(id)
+        s.fainted++
+      } else if (s.target === null && now - v.at > PET.regenDelay * 1000) this.healPet(s, pet, s.home ? PET.homeRegen : PET.regen)
+    }
+    this.out(s.id, 'army', this.armyView(s))
   }
 
   hurtPlayer(s, dmg, now, boss = null) {
@@ -561,7 +672,11 @@ export class GameWorld {
         continue
       }
       b.landing.splice(i, 1)
-      for (const s of near) if (inShape(a, s.x, s.z) && s.y < 1.6) this.hurtPlayer(s, a.dmg, now, b)
+      for (const s of near) {
+        // Pets in the fight jump aside by themselves, mostly.
+        if (s.target === 'boss' && !s.down) for (const pet of R.activePets(s.p)) if (this.rand() < PET.bossHit) this.hurtPet(s, pet, a.dmg * PET.boss * this.wrath(s), now, 'boss')
+        if (inShape(a, s.x, s.z) && s.y < 1.6) this.hurtPlayer(s, a.dmg, now, b)
+      }
       if (a.dash) {
         b.x = a.dash.x
         b.z = a.dash.z
@@ -643,7 +758,8 @@ export class GameWorld {
         p.rested = Math.max(0, p.rested - 1)
         if (p.rested % 15 < 1) s.dirty.add('rested')
       }
-      if (now - s.beatAt > 1500 && p.spirit < DRUM.spirit) {
+      this.restPets(s, now)
+      if (now - s.beatAt > (DRUM.cooldown + 1) * 1000 && p.spirit < DRUM.spirit) {
         p.spirit = Math.min(DRUM.spirit, p.spirit + DRUM.rest)
         if (s.home && Math.floor(now / 1000) % 5 === 0) s.dirty.add('spirit')
       }
@@ -654,6 +770,7 @@ export class GameWorld {
       }
       if (s.zone !== 'hub' && p.tut >= TUTORIAL.goals) this.look(s, now)
     }
+    if (s.hurt.size) this.rescuePets(s, now, dt)
     if (!s.down && s.hp < PLAYER.hp && now - s.hurtAt > PLAYER.regenDelay * 1000) {
       const before = Math.floor(s.hp / 10)
       s.hp = Math.min(PLAYER.hp, s.hp + PLAYER.regen * dt)
@@ -677,13 +794,18 @@ export class GameWorld {
           this.out(s.id, 'wildHp', { i: w.i, hp: w.hp, calm: true })
         } else if (now >= w.hitAt) {
           w.hitAt = now + SPECIES[w.s].every * 1000
-          this.out(s.id, 'wildHit', { i: w.i })
-          this.hurtPlayer(s, SPECIES[w.s].dmg * (0.75 + w.z * 0.18), now)
+          const dmg = SPECIES[w.s].dmg * (0.75 + w.z * 0.18)
+          // It strikes its player, or one of the pets that fight it.
+          const pets = s.target === w.i ? R.activePets(s.p).filter((pet) => !this.resting(s, pet)) : []
+          const pet = pets.length && this.rand() < PET.share ? pets[Math.floor(this.rand() * pets.length)] : null
+          this.out(s.id, 'wildHit', { i: w.i, pet: pet?.id })
+          if (pet) this.hurtPet(s, pet, dmg * PET.wild * this.wrath(s), now, w.i)
+          else this.hurtPlayer(s, dmg, now)
         }
       }
     }
 
-    // Active pets join whatever their player is fighting.
+    // Active pets join whatever their player is punching, and stop soon after the last punch.
     if (s.target === null || s.down) return
     if (now > s.targetUntil) {
       s.target = null
@@ -703,14 +825,13 @@ export class GameWorld {
     }
     const pets = R.activePets(s.p)
     for (let k = 0; k < pets.length; k++) {
-      if (!(now >= (s.petAt[k] ?? 0))) continue
+      if (this.resting(s, pets[k]) || !(now >= (s.petAt[k] ?? 0))) continue
       s.petAt[k] = now + (COMBAT.petEvery + k * 0.07) * 1000
       const dmg = R.petDamage(s.p, pets[k]) * (w ? 1 : R.grip(s.p, s.zone))
       this.out(s.id, 'petHit', { k, i: s.target, dmg, hp: Math.max(0, (w ? w.hp : b.hp) - dmg) })
       if (w) this.hurtWild(s, w, dmg, now)
       else this.hurtBoss(s, b, dmg, now)
       if (s.target === null || b.state === 'gone') break
-      s.targetUntil = now + 6000
     }
   }
 
@@ -858,7 +979,8 @@ const ACTIONS = {
   punch(s, m) {
     if (s.down) return
     if (m.i === undefined || s.zone === 'hub') {
-      s.swings++ // a swing at nothing: only for the others to see
+      s.swings++ // a swing at nothing: the others see it, and the pets fight on
+      if (s.target !== null) s.targetUntil = this.clock() + PET.stay * 1000
       return
     }
     const now = this.clock()
@@ -880,9 +1002,9 @@ const ACTIONS = {
     const crit = R.critRoll(s.seed, s.punches++) < R.critChance(s.p)
     const dmg = (boss ? R.grip(s.p, s.zone) : 1) * R.punchDamage(s.p, now) * COMBAT.combo[s.combo] * (crit ? COMBAT.critMult : 1)
     if (crit) this.note(s, 'crit')
+    s.target = m.i
+    s.targetUntil = now + PET.stay * 1000
     if (boss) {
-      s.target = 'boss'
-      s.targetUntil = now + 6000
       this.out(s.id, 'punched', { i: 'boss', n: s.punches, dmg, crit, combo: s.combo })
       this.hurtBoss(s, b, dmg, now)
     } else {
@@ -916,6 +1038,7 @@ const ACTIONS = {
   // any open world, a door to the next one, and the arch at the start back to the one before.
   travel(s, m) {
     if (s.down) return 'down'
+    if (this.fallen(s)) return 'fallen'
     if (m.to === 'hub') {
       this.place(s, 'hub')
       if (s.p.tut === 4) this.setTut(s, 5)
@@ -954,23 +1077,19 @@ const ACTIONS = {
     this.out(s.id, 'arrived', { ...this.spotOf(s), wild: this.wildList(s), boss: this.bossView(s.zone), chest: this.chestView(s), respawn: true })
   },
 
-  // { t: the client's clock in ms } so the rhythm bonus does not depend on the connection.
+  // { t: the client's clock in ms } so the perfect beat does not depend on the connection.
   drum(s, m) {
     const at = plotToWorld(s.plot, PLOT.drum.x, PLOT.drum.z)
     if (s.zone !== 'hub' || Math.hypot(s.x - at.x, s.z - at.z) > PLOT.drumReach + 1.5) return 'far'
     const now = this.clock()
-    s.drumTokens = Math.min(3, s.drumTokens + ((now - s.drumAt) / 1000) * DRUM.maxRate)
-    s.drumAt = now
-    if (s.drumTokens < 1) return
-    s.drumTokens--
+    if (now - s.beatAt < (DRUM.cooldown - DRUM.slack) * 1000) return // still swinging: clicking faster does nothing
     let onBeat = false
     if (finite(m.t) && Math.abs(m.t - now) < 1500 && m.t > s.drumClient) {
-      const beat = Math.round(m.t / (DRUM.beat * 1000))
-      onBeat = beat !== s.drumBeat && Math.abs(m.t - beat * DRUM.beat * 1000) <= DRUM.beatWindow * 1000
-      if (onBeat) s.drumBeat = beat
+      const late = (m.t - s.drumClient) / 1000 - DRUM.cooldown
+      onBeat = late > -0.03 && late <= DRUM.beatWindow
       s.drumClient = m.t
     }
-    // A beat pays for the time since the last one, so rhythm helps and frantic clicking does not.
+    // A beat pays for the time since the last one, so nobody gains by sending them early.
     const time = Math.min(DRUM.fullAfter, (now - s.beatAt) / 1000)
     s.beatAt = now
     const warm = Math.min(time, s.p.spirit)
@@ -1052,10 +1171,21 @@ const ACTIONS = {
   },
   unequip(s, m) {
     if (!s.p.active.includes(m.id)) return
+    if (this.fallen(s, m.id)) return 'fallen'
     s.p.active = s.p.active.filter((id) => id !== m.id)
     s.dirty.add('active')
   },
+  // Wakes a pet that fainted, for Coins.
+  wake(s, m) {
+    const v = s.hurt.get(m.id)
+    if (!v || !(v.rest > 0) || !R.petById(s.p, m.id)) return
+    if (!this.pay(s, R.wakePrice(s.p, v.rest))) return 'coins'
+    s.hurt.delete(m.id)
+    s.fainted++
+    this.out(s.id, 'army', this.armyView(s))
+  },
   equipBest(s) {
+    if (this.fallen(s)) return 'fallen'
     const p = s.p
     p.active = [...p.pets].sort((a, b) => R.petPower(b) - R.petPower(a) || a.id - b.id).slice(0, p.slots).map((x) => x.id)
     s.dirty.add('active')
@@ -1064,6 +1194,7 @@ const ACTIONS = {
     const p = s.p
     const pet = R.petById(p, m.id)
     if (!pet) return
+    if (this.fallen(s)) return 'fallen'
     if (p.pets.length <= 1) return 'last' // the army never becomes empty
     p.pets = p.pets.filter((x) => x !== pet)
     p.active = p.active.filter((id) => id !== pet.id)

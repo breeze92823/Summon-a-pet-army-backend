@@ -202,61 +202,61 @@ export const BOSS_PET_SCALE = 0.22
 const B_ = (hp, coins, speed, rest, attacks) => ({ hp, coins, firstCoins: coins * 2, respawn: 45, speed, rest, attacks })
 /** @type {Record<string, any>} */
 export const BOSSES = {
-  meadow: B_(590000, 980000, 2.4, 1.9, [
+  meadow: B_(500000, 1000000, 2.4, 1.9, [
     { kind: 'slam', windup: 1.4, r: 9, dmg: 19 },
     { kind: 'rocks', windup: 1.5, r: 3.6, dmg: 16, count: 3 },
     { kind: 'line', windup: 1.3, len: 27, w: 5.5, dmg: 17 },
     { kind: 'bloom', windup: 1.7, r: 4.2, dmg: 19, count: 6, unique: true },
   ]),
-  canyon: B_(8000000, 20000000, 3.4, 1.7, [
+  canyon: B_(6200000, 19000000, 3.4, 1.7, [
     { kind: 'slam', windup: 1.3, r: 9, dmg: 20 },
     { kind: 'line', windup: 1.2, len: 32, w: 6, dmg: 19 },
     { kind: 'stings', windup: 1.05, r: 3.4, dmg: 16, count: 6, gap: 0.38, unique: true },
     { kind: 'rocks', windup: 1.4, r: 4, dmg: 17, count: 5, late: true },
   ]),
-  peaks: B_(48000000, 170000000, 2.8, 1.7, [
+  peaks: B_(38000000, 170000000, 2.8, 1.7, [
     { kind: 'slam', windup: 1.3, r: 9.5, dmg: 21 },
     { kind: 'rocks', windup: 1.4, r: 4, dmg: 17, count: 4 },
     { kind: 'avalanche', windup: 1.5, w: 6.5, dmg: 20, count: 5, gap: 0.45, unique: true },
     { kind: 'cone', windup: 1.35, r: 22, arc: 0.6, dmg: 19, late: true },
   ]),
-  hollow: B_(240000000, 1400000000, 1.8, 1.6, [
+  hollow: B_(210000000, 1400000000, 1.8, 1.6, [
     { kind: 'cone', windup: 1.4, r: 21, arc: 0.55, dmg: 19 },
     { kind: 'spores', windup: 1.7, r: 3, dmg: 17, count: 14, unique: true },
     { kind: 'slam', windup: 1.3, r: 9, dmg: 21 },
     { kind: 'stings', windup: 1.1, r: 3.2, dmg: 16, count: 5, gap: 0.42, late: true },
   ]),
-  ocean: B_(1300000000, 11000000000, 2.6, 1.6, [
+  ocean: B_(1100000000, 11000000000, 2.6, 1.6, [
     { kind: 'line', windup: 1.2, len: 34, w: 7, dmg: 20 },
     { kind: 'rocks', windup: 1.4, r: 4, dmg: 17, count: 5 },
     { kind: 'tide', windup: 1.4, r: 21, w: 5, dmg: 20, count: 4, gap: 0.7, unique: true },
     { kind: 'cone', windup: 1.3, r: 22, arc: 0.6, dmg: 20, late: true },
   ]),
-  volcano: B_(6100000000, 75000000000, 2.2, 1.5, [
+  volcano: B_(4900000000, 73000000000, 2.2, 1.5, [
     { kind: 'slam', windup: 1.25, r: 10, dmg: 23 },
     { kind: 'rocks', windup: 1.35, r: 4.2, dmg: 19, count: 6 },
     { kind: 'eruption', windup: 1.4, len: 22, w: 4.6, dmg: 20, spokes: 5, count: 3, gap: 0.75, unique: true },
     { kind: 'stings', windup: 1, r: 3.6, dmg: 17, count: 6, gap: 0.36, late: true },
   ]),
-  jungle: B_(28000000000, 540000000000, 4.2, 1.4, [
+  jungle: B_(23000000000, 540000000000, 4.2, 1.4, [
     { kind: 'cone', windup: 1.25, r: 17, arc: 0.75, dmg: 23 },
     { kind: 'rampage', windup: 1.15, len: 36, w: 7, dmg: 22, count: 3, gap: 0.8, unique: true },
     { kind: 'slam', windup: 1.2, r: 10, dmg: 22 },
     { kind: 'rocks', windup: 1.35, r: 4.2, dmg: 19, count: 6, late: true },
   ]),
-  isles: B_(130000000000, 3800000000000, 3.6, 1.4, [
+  isles: B_(110000000000, 4000000000000, 3.6, 1.4, [
     { kind: 'line', windup: 1.15, len: 36, w: 7, dmg: 22 },
     { kind: 'cone', windup: 1.25, r: 22, arc: 0.6, dmg: 20 },
     { kind: 'thunder', windup: 1.45, r: 4.6, dmg: 22, count: 2, gap: 1.1, unique: true },
     { kind: 'tide', windup: 1.3, r: 21, w: 5, dmg: 20, count: 4, gap: 0.65, late: true },
   ]),
-  sanctum: B_(620000000000, 28000000000000, 3.2, 1.3, [
+  sanctum: B_(500000000000, 28000000000000, 3.2, 1.3, [
     { kind: 'slam', windup: 1.2, r: 10, dmg: 24 },
     { kind: 'stings', windup: 1, r: 3.6, dmg: 19, count: 7, gap: 0.36 },
     { kind: 'eclipse', windup: 1.6, r: 23, dmg: 24, count: 2, gap: 1.3, unique: true },
     { kind: 'eruption', windup: 1.35, len: 22, w: 4.4, dmg: 20, spokes: 6, count: 2, gap: 0.8, late: true },
   ]),
-  godfall: B_(2600000000000, 170000000000000, 3, 1.25, [
+  godfall: B_(2000000000000, 160000000000000, 3, 1.25, [
     { kind: 'line', windup: 1.1, len: 36, w: 7.5, dmg: 23 },
     { kind: 'rocks', windup: 1.3, r: 4.4, dmg: 20, count: 7 },
     { kind: 'judgement', windup: 2.3, r: 5.2, dmg: 36, count: 2, unique: true },
@@ -331,6 +331,29 @@ export const ARMY = {
 
 // --- Pet levels -------------------------------------------------------------------
 // Pets learn by working (1 a second in the pen or at home) and by fighting beside you.
+// Own pets in a fight. They fight only while their player punches. At 0 health a pet up to `mortal` falls:
+// its player has `rescue` s to stand beside it for `save` s, or it is lost for good. Rarer ones, golden ones,
+// bosses and the last pet of an army only faint: they rest (or are woken with Coins) and come back.
+export const PET = {
+  hp: 60, // a Medium Common of the first world at level 1; SIZES.hp makes it more or less
+  rarity: 0.12, level: 0.03, world: 0.05, // more health per step of each
+  stay: 1.5, // s they fight on after their player's last punch
+  share: 0.5, // chance that a wild creature strikes a pet instead of the player
+  wild: 9, // times a wild creature's damage
+  bossHit: 0.22, // chance to be caught by a boss attack; they jump aside from the rest
+  boss: 0.42, // times the attack's damage
+  grow: 0.09, // both hit this much harder per world
+  regenDelay: 5, regen: 0.025, homeRegen: 0.2, // s without a hit and out of the fight, then share of the health per s
+  winHeal: 0.02, // share of the health back for every creature beaten
+  mortal: 'epic', // the rarest pet that can be lost
+  rescue: 10, save: 2, reach: 3, // s to save it, s beside it, m that count as beside it
+  savedHp: 0.35, savedSafe: 6, // share of the health after a rescue, s nothing can hurt it then
+  lost: 4, // s without a word from the player's game that stop the rescue timer (a broken connection)
+  rest: 240, // s a fainted pet needs
+  wake: 45, wakeMin: 300, // Coins to wake it at once: s of the player's income for a full rest
+  homeRest: 4, // times faster while its player is at home
+  tutorialFloor: 0.25, // no pet faints before the tutorial is over
+}
 export const LEVELS = { max: 25, first: 40, grow: 1.28, step: 0.03, fight: 14, offline: 0.5 }
 
 // How far things can be improved in each world (n = the newest open one). Every world opens more, so
@@ -345,7 +368,7 @@ const nice = (v) => {
 }
 // Prices by drum; `node tools/calibrate.mjs --write` sets them so that the last drum of a world comes after about
 // four fifths of the time planned there.
-const DRUM_COSTS = [0, 150000, 230000, 660000, 48000000, 166000000, 518000000, 1960000000, 5770000000, 21400000000, 76300000000, 264000000000, 632000000000, 2010000000000, 5950000000000, 17700000000000, 43900000000000, 171000000000000, 494000000000000, 1550000000000000, 4790000000000000, 7000000000000000]
+const DRUM_COSTS = [0, 150000, 210000, 590000, 48000000, 160000000, 480000000, 1800000000, 5300000000, 19000000000, 71000000000, 240000000000, 580000000000, 1800000000000, 5600000000000, 17000000000000, 41000000000000, 170000000000000, 460000000000000, 1400000000000000, 4300000000000000, 6300000000000000]
 export const DRUMS = DRUM_NAMES.map((name, i) => {
   const power = i ? nice(50 * 2.55 ** i) : 50
   return { name: `${name} Drum`, cost: DRUM_COSTS[i], power, teaches: Math.round(power * 1600 * (Math.max(i, 1) / 3) ** 1.25) }
@@ -355,11 +378,12 @@ for (const z of ZONES) BOSSES[z.id].power = z.power = Number((DRUMS[CAPS.drum(z.
 // `teaches`: the Power a drum can teach. Near and above it every beat (and every fight) adds less, so
 // the next drum is always worth having and no amount of clicking replaces it.
 export const DRUM = {
-  holdEvery: 0.3, // s per beat while holding; a beat is worth this much time
-  maxRate: 8, // beats/s the server accepts
-  fullAfter: 0.5, // s: a beat pays for the time since the last one, up to this, so clicking faster earns no more
-  beat: 0.5, // s, the glowing ring's pulse
-  beatWindow: 0.1, // s either side counts as on the beat
+  holdEvery: 0.3, // s of drumming that a drum's `power` stands for
+  cooldown: 2, // s between two beats; faster clicks do nothing
+  slack: 0.4, // s a beat may reach the server early (uneven connections); it then pays that much less
+  holdLate: 0.3, // s after the drum is ready that holding the button beats it
+  fullAfter: 2.4, // s: a beat pays for the time since the last one, up to this
+  beatWindow: 0.22, // s after the drum is ready that count as a perfect beat
   beatBonus: 0.08, // +8 %
   // Spirit: a warm drum gives everything. It cools while you play and warms up again by fighting.
   spirit: 150, // s of drumming when full

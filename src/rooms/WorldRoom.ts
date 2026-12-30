@@ -288,12 +288,13 @@ export class WorldRoom extends Room<{ state: WorldState }> {
     p.plotLv = s.p.plot;
     p.drumLv = s.p.drum;
     // Rebuilt only when the owner's army changed.
-    if (s.petsSeen !== s.p.pets || s.activeSeen !== s.p.active || s.petCount !== s.p.pets.length + s.p.active.length * 1000 || s.plotSeen !== s.p.plot) {
+    if (s.petsSeen !== s.p.pets || s.activeSeen !== s.p.active || s.petCount !== s.p.pets.length + s.p.active.length * 1000 || s.faintSeen !== s.fainted || s.plotSeen !== s.p.plot) {
       s.petsSeen = s.p.pets;
       s.activeSeen = s.p.active;
       s.petCount = s.p.pets.length + s.p.active.length * 1000;
       s.plotSeen = s.p.plot;
-      p.pets = petText(R.activePets(s.p));
+      s.faintSeen = s.fainted; // resting pets are out of sight for the others
+      p.pets = petText(R.activePets(s.p).filter((pet: any) => !this.world.resting(s, pet)));
       p.pen = petText(R.pennedPets(s.p));
     }
   }

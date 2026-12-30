@@ -1,5 +1,5 @@
 // Pure rules on a player's saved profile: what things cost, earn and do. No clock, no network.
-import { ARMY, BOSSES, BOSS_RULES, BOUNTY, CAPS, COMBAT, DAILY, DAY, DRUM, DRUMS, GIFTS, GIFT_MIN, GOLDEN, LEVELS, OFFLINE, PLAYER, PLOTS, QUESTS, QUEST_REWARD, RARE_SLOT, RENAMED, RESTED, SAVE_VERSION, SHOP, SIZES, SOUL_WEIGHTS, SPECIES, STARS, TUTORIAL, UPGRADES, WORLD_REWARD, ZONES, bossSpecies, speciesOf, zoneById } from './balance.js'
+import { ARMY, BOSSES, BOSS_RULES, BOUNTY, CAPS, COMBAT, DAILY, DAY, DRUM, DRUMS, GIFTS, GIFT_MIN, GOLDEN, LEVELS, OFFLINE, PET, PLAYER, PLOTS, QUESTS, QUEST_REWARD, RARE_SLOT, RARITY_ORDER, RENAMED, RESTED, SAVE_VERSION, SHOP, SIZES, SOUL_WEIGHTS, SPECIES, STARS, TUTORIAL, UPGRADES, WORLD_REWARD, ZONES, bossSpecies, speciesOf, zoneById } from './balance.js'
 import { WILD } from './layout.js'
 
 export function newProfile() {
@@ -145,6 +145,13 @@ export const levelShare = (pet) => {
 }
 const grown = (pet) => SIZES[pet.z].stat * (pet.g ? GOLDEN.stat : 1) * (1 + LEVELS.step * (petLevel(pet) - 1))
 export const petPower = (pet) => Math.round(SPECIES[pet.s].power * grown(pet))
+export const petHealth = (pet) => {
+  const sp = SPECIES[pet.s]
+  return Math.round(PET.hp * SIZES[pet.z].hp * (pet.g ? GOLDEN.hp : 1) * (1 + PET.rarity * RARITY_ORDER.indexOf(sp.rarity)) * (1 + PET.level * (petLevel(pet) - 1)) * (1 + PET.world * (zoneById(sp.zone).n - 1)))
+}
+// Can this pet be lost in a fight? Golden pets and bosses never, nor anything rarer than PET.mortal.
+export const mortal = (pet) => !pet.g && !SPECIES[pet.s].boss && RARITY_ORDER.indexOf(SPECIES[pet.s].rarity) <= RARITY_ORDER.indexOf(PET.mortal)
+export const wakePrice = (p, rest) => Math.ceil((Math.max(PET.wakeMin, fullIncome(p) * PET.wake) * rest) / PET.rest)
 export const petIncome = (pet) => Math.round(SPECIES[pet.s].income * grown(pet))
 export const viewScale = (pet) => SIZES[pet.z].scale
 export const petPrice = (pet) => petIncome(pet) * ARMY.sellSeconds
